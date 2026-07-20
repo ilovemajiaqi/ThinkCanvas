@@ -1,0 +1,97 @@
+# ===== OS =====
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===== IDE / Editor =====
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*.code-workspace
+
+# ===== Python (backend) =====
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+ENV/
+.eggs/
+*.egg-info/
+*.egg
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.tox/
+# 本地数据库文件 (SQLite) - 仅保留 schema,不提交本地数据
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 环境变量与密钥 (仅提交 .env.example)
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+secrets.json
+
+# ===== Flutter / Dart (frontend) =====
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+.pub-cache/
+.pub/
+build/
+**/build/
+coverage/
+# Symbolication & obfuscation
+app.*.symbols
+app.*.map.json
+
+# Android (Flutter)
+android/.gradle/
+android/local.properties
+android/key.properties
+android/app/debug
+android/app/profile
+android/app/release
+*.jks
+*.keystore
+
+# iOS (Flutter)
+ios/Pods/
+ios/.symlinks/
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Flutter/Generated.xcconfig
+ios/Flutter/flutter_export_environment.sh
+ios/Flutter/.last_build_id
+ios/Runner/GeneratedPluginRegistrant.h
+ios/Runner/GeneratedPluginRegistrant.m
+
+# ===== Logs & temp =====
+*.log
+*.tmp
+*.bak
+*.orig
+
+# ===== Misc project-local =====
+# 运行脚本产物
+run.bat
+run.sh
+ui.xml
+TEST.md
