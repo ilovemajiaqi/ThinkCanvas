@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <script src="mermaid.min.js"></script>
+  <style>
+    body { margin: 0; padding: 16px; overflow: auto; background: #fafafa; }
+    #mermaid { width: 100%; text-align: center; }
+    #mermaid svg { max-width: 100%; height: auto; transform-origin: center center; transition: transform 0.2s; }
+    #error { color: #d32f2f; font-family: sans-serif; padding: 16px; }
+  </style>
+</head>
+<body>
+  <div id="mermaid"></div>
+  <script>
+    mermaid.initialize({
+      startOnLoad: false,
+      theme: 'default',
+      securityLevel: 'loose',
+      flowchart: { useMaxWidth: true, htmlLabels: true }
+    });
+
+    // 预处理:'end' 是 Mermaid 保留字(关闭 subgraph),LLM 可能用作节点 ID
+    // 将 end 作为节点 ID 时替换为 endNode,保留 end 作为 subgraph 关闭关键字
+    function preprocess(source) {
+      // end[...], end(...), end{...} - 节点定义(带括号)
+      source = source.replace(/\bend(?=\s*[\[\(\{])/g, 'endNode');
+      // --> end, --- end, -.-> end 等 - 箭头后的节点引用
+      source = source.replace(/(-[->]+\s*)end\b(?!Node)/g, '$1endNode');
+      // 行首 end --> 或 end --- - 节点引用起始
+      source = source.replace(/^(\s*)end(\s+-[->]+)/gm, '$1endNode$2');
+      return source;
+    }
+
+    window.renderMermaid = function(source) {
+      var container = document.getElementById('mermaid');
+      container.innerHTML = '';
+      source = preprocess(source);
+      mermaid.render('graph_' + Date.now(), source)
+        .then(function(result) {
+          container.innerHTML = result.svg;
+          var svgEl = container.querySelector('svg');
+          if (svgEl) {
+            svgEl.style.width = '100%';
+            svgEl.style.height = 'auto';
+          }
+        })
+        .catch(function(e) {
+          container.innerHTML = '<div id="error">渲染失败: ' + (e.message || e) + '</div>';
+        });
+    };
+
+    var _zoom = 1;
+    window.zoomMermaid = function(factor) {
+      var svg = document.querySelector('#mermaid svg');
+      if (!svg) return;
+      _zoom = Math.max(0.3, Math.min(3, _zoom * factor));
+      svg.style.transform = 'scale(' + _zoom + ')';
+    };
+    window.resetMermaidZoom = function() {
+      _zoom = 1;
+      var svg = document.querySelector('#mermaid svg');
+      if (svg) svg.style.transform = 'scale(1)';
+    };
+  </script>
+</body>
+</html>

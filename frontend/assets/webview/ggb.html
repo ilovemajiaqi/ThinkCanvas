@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <link rel="stylesheet" href="jsxgraph.css">
+  <script src="jsxgraphcore.js"></script>
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; }
+    #jxgbox { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="jxgbox"></div>
+  <script>
+    // ===== Board 初始化 =====
+    var board = JXG.JSXGraph.initBoard('jxgbox', {
+      boundingbox: [-10, 10, 10, -10],
+      axis: true,
+      showCopyright: false,
+      showNavigation: true,
+      zoom: { wheel: true, factorX: 1.25, factorY: 1.25 },
+      pan: { enabled: true },
+      grid: { visible: false }
+    });
+
+    // ===== 符号表 =====
+    // 变量:  symbols['a'] = 2 (number)
+    // 函数:  symbols['f'] = { type:'func', fn: jsFunction, curve: jsxgraphCurve }
+    // 点:    symbols['A'] = { type:'point', x: 1, y: 2, jxg: jsxgraphPoint }
+    var symbols = {};
+    var userElementIds = [];
+    var failedLines = [];
+
+    // ===== GGBScript 表达式 -> JS 表达式 =====
+    function ggbExprToJs(expr) {
+      var jsExpr = expr.replace(/\^/g, '**');
+      // 数学常量
+      jsExpr = jsExpr.replace(/\bpi\b/gi, 'Math.PI');
+      if (!('e' in symbols)) {
+        jsExpr = jsExpr.replace(/\be\b/g, 'Math.E');
+      }
+      // 数学函数 (长名优先,避免 sin 匹配 sinh 的前缀)
+      var mathFuncs = {
+        'arcsin': 'Math.asin', 'arccos': 'Math.acos', 'arctan': 'Math.atan',
+        'sinh': 'Math.sinh', 'cosh': 'Math.cosh', 'tanh': 'Math.tanh',
+        'asin': 'Math.asin', 'acos': 'Math.acos', 'atan': 'Math.atan',
+        'sqrt': 'Math.sqrt', 'cbrt': 'Math.cbrt',
+        'abs': 'Math.abs', 'exp': 'Math.exp',
+        'ln': 'Math.log', 'log': 'Math.log10',
+        'floor': 'Math.floor', 'ceil': 'Math.ceil', 'round': 'Math.round',
+        'sin': 'Math.sin', 'cos': 'Math.cos', 'tan': 'Math.tan',
+        'sign': 'Math.sign', 'max': 'Math.max', 'min': 'Math.min',
+        'pow': 'Math.pow'
+      };
+      var funcNames = Object.keys(mathFuncs).sort(function(a, b) { return b.length - a.length; });
+      for (var i = 0; i < funcNames.length; i++) {
+        jsExpr = jsExpr.replace(new RegExp('\\b' + funcNames[i] + '\\b', 'g'), mathFuncs[funcNames[i]]);
+      }
+      // 变量替换 (仅数值变量,长名优先)
+      var varNames = Object.keys(symbols).filter(function(n) {
+        return typeof symbols[n] === 'number';
+      }).sort(function(a, b) { return b.length - a.length; });
+      for (var i = 0; i < varNames.length; i++) {
+        var name = varNames[i];
+        jsExpr = jsExpr.replace(new RegExp('\\b' + name + '\\b', 'g'), '(' + symbols[name] + ')');
+      }
+      return jsExpr;
+    }
+
+    // ===== 表达式求值 (支持函数调用) =====
+    function evalExpr(expr) {
+      var jsExpr = ggbExprToJs(expr);
+      var scope = '';
+      for (var name in symbols) {
+        var val = symbols[name];
+        if (typeof val === 'number') {
+          scope += 'var ' + name + ' = ' + val + ';';
+        } else if (val && val.type === 'func' && typeof val.fn === 'function') {
+          scope += 'var ' + name + ' = ' + val.fn.toString() + ';';
+        }
+      }
+      try {
+        return new Function(scope + 'return ' + jsExpr + ';')();
+      } catch(e) {
+        return NaN;
+      }
+    }
+
+    // ===== 自动适应视图 =====
+    function autoFit() {
+      var minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      var hasPoints = false;
+      for (var id in board.objects) {
+        var obj = board.objects[id];
+        if (obj.elType === 'point' && obj.visProp.visible !== false) {
+          var x = obj.X(), y = obj.Y();
+          if (isFinite(x) && isFinite(y)) {
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+            hasPoints = true;
+          }
+        }
+      }
+      if (hasPoints) {
+        var rangeX = maxX - minX || 2;
+        var rangeY = maxY - minY || 2;
+        var padX = Math.max(rangeX * 0.3, 1);
+        var padY = Math.max(rangeY * 0.3, 1);
+        board.setBoundingBox([minX - padX, maxY + padY, maxX + padX, minY - padY], false);
+      }
+      board.fullUpdate();
+    }
+
+    // ===== 创建并追踪 JSXGraph 元素 =====
+    function track(el) {
+      if (el) {
+        if (Array.isArray(el)) {
+          for (var i = 0; i < el.length; i++) userElementIds.push(el[i].id);
+        } else {
+          userElementIds.push(el.id);
+        }
+      }
+      return el;
+    }
+
+    // ===== GGBScript 执行 =====
+    window.executeGgb = function(script) {
+      if (typeof JXG === 'undefined') return;
+      failedLines = [];
+      var lines = script.split('\n');
+      board.suspendUpdate();
+
+      for (var li = 0; li < lines.length; li++) {
+        var line = lines[li].trim();
+        if (!line || line.startsWith('#')) continue;
+
+        try {
+          executeLine(line);
+        } catch(e) {
+          failedLines.push(line + ' [' + e.message + ']');
+        }
+      }
+
+      board.unsuspendUpdate();
+      autoFit();
+
+      if (failedLines.length > 0 && window.ggbError) {
+        try { window.ggbError.postMessage(JSON.stringify(failedLines)); } catch(e) {}
+      }
+    };
+
+    function executeLine(line) {
+      // 1. 函数定义: f(x) = expr  或  g(x) = expr
+      var funcMatch = line.match(/^([a-zA-Z][a-zA-Z0-9]*)\(([a-zA-Z])\)\s*=\s*(.+)$/);
+      if (funcMatch) {
+        var fName = funcMatch[1];
+        var varName = funcMatch[2];
+        var expr = funcMatch[3];
+        var jsExpr = ggbExprToJs(expr);
+        var fn = new Function(varName, 'return ' + jsExpr + ';');
+        var curve = track(board.create('functiongraph', [fn, -50, 50], {
+          strokeColor: '#4F46E5', strokeWidth: 2
+        }));
+        symbols[fName] = { type: 'func', fn: fn, curve: curve };
+        return;
+      }
+
+      // 2. 隐函数: y = expr
+      var yMatch = line.match(/^y\s*=\s*(.+)$/);
+      if (yMatch) {
+        var expr = yMatch[1];
+        var jsExpr = ggbExprToJs(expr);
+        var fn = new Function('x', 'return ' + jsExpr + ';');
+        track(board.create('functiongraph', [fn, -50, 50], {
+          strokeColor: '#4F46E5', strokeWidth: 2
+        }));
+        return;
+      }
+
+      // 3. 点定义: NAME = (expr, expr)
+      var pointMatch = line.match(/^([A-Z][A-Za-z0-9]*)\s*=\s*\(([^,]+),\s*([^)]+)\)$/);
+      if (pointMatch) {
+        var ptName = pointMatch[1];
+        var xVal = evalExpr(pointMatch[2]);
+        var yVal = evalExpr(pointMatch[3]);
+        if (isNaN(xVal) || isNaN(yVal)) {
+          failedLines.push(line);
+          return;
+        }
+        var pt = track(board.create('point', [xVal, yVal], {
+          name: ptName, size: 3, fillColor: '#ef4444', strokeColor: '#ef4444',
+          showInfobox: true, label: { offset: [8, 8] }
+        }));
+        symbols[ptName] = { type: 'point', x: xVal, y: yVal, jxg: pt };
+        return;
+      }
+
+      // 4. 变量赋值: name = value
+      var varMatch = line.match(/^([a-zA-Z][a-zA-Z0-9]*)\s*=\s*(.+)$/);
+      if (varMatch) {
+        var varName = varMatch[1];
+        var val = evalExpr(varMatch[2]);
+        if (isNaN(val)) {
+          failedLines.push(line);
+          return;
+        }
+        symbols[varName] = val;
+        return;
+      }
+
+      // 5. 命令: Command(args)
+      var cmdMatch = line.match(/^([A-Z][a-zA-Z]+)\s*\((.*)\)$/);
+      if (cmdMatch) {
+        var cmd = cmdMatch[1];
+        var argsStr = cmdMatch[2];
+        var args = parseArgs(argsStr);
+        executeCommand(cmd, args);
+        return;
+      }
+
+      // 未识别
+      failedLines.push(line);
+    }
+
+    // 解析命令参数(支持嵌套括号)
+    function parseArgs(str) {
+      var args = [];
+      var depth = 0;
+      var current = '';
+      for (var i = 0; i < str.length; i++) {
+        var ch = str[i];
+        if (ch === '(' ) depth++;
+        else if (ch === ')') depth--;
+        if (ch === ',' && depth === 0) {
+          args.push(current.trim());
+          current = '';
+        } else {
+          current += ch;
+        }
+      }
+      if (current.trim()) args.push(current.trim());
+      return args;
+    }
+
+    function executeCommand(cmd, args) {
+      switch(cmd) {
+        case 'Line':
+          cmdLine(args); break;
+        case 'Segment':
+          cmdSegment(args); break;
+        case 'Ray':
+          cmdRay(args); break;
+        case 'Circle':
+          cmdCircle(args); break;
+        case 'Polygon':
+          cmdPolygon(args); break;
+        case 'Tangent':
+          cmdTangent(args); break;
+        case 'Derivative':
+          cmdDerivative(args); break;
+        case 'Integral':
+          cmdIntegral(args); break;
+        case 'Midpoint':
+          cmdMidpoint(args); break;
+        case 'Intersect':
+          cmdIntersect(args); break;
+        case 'Perpendicular':
+          cmdPerpendicular(args); break;
+        case 'Parallel':
+          cmdParallel(args); break;
+        case 'Angle':
+          cmdAngle(args); break;
+        case 'Bisector':
+          cmdBisector(args); break;
+        case 'Vector':
+          cmdVector(args); break;
+        case 'Delete':
+          cmdDelete(args); break;
+        default:
+          // 忽略不支持的命令(SetXxx, ShowXxx, ZoomXxx 等)
+          if (!/^(Set|Show|Zoom|Pan|SetActive|Rename)/.test(cmd)) {
+            failedLines.push(cmd + '(' + args.join(', ') + ')');
+          }
+          break;
+      }
+    }
+
+    function getPoint(name) {
+      var s = symbols[name];
+      if (s && s.type === 'point') return s;
+      return null;
+    }
+
+    function getFunc(name) {
+      var s = symbols[name];
+      if (s && s.type === 'func') return s;
+      return null;
+    }
+
+    function cmdLine(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]);
+      if (p1 && p2) {
+        track(board.create('line', [p1.jxg, p2.jxg], { strokeColor: '#333', strokeWidth: 1.5 }));
+      }
+    }
+
+    function cmdSegment(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]);
+      if (p1 && p2) {
+        track(board.create('segment', [p1.jxg, p2.jxg], { strokeColor: '#333', strokeWidth: 2 }));
+      }
+    }
+
+    function cmdRay(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]);
+      if (p1 && p2) {
+        track(board.create('arrow', [p1.jxg, p2.jxg], { strokeColor: '#333', strokeWidth: 2 }));
+      }
+    }
+
+    function cmdCircle(args) {
+      var center = getPoint(args[0]);
+      if (!center) return;
+      // 第二参数是点还是数值?
+      var p2 = getPoint(args[1]);
+      if (p2) {
+        track(board.create('circle', [center.jxg, p2.jxg], { strokeColor: '#0ea5e9', strokeWidth: 2 }));
+      } else {
+        var r = evalExpr(args[1]);
+        if (!isNaN(r)) {
+          track(board.create('circle', [center.jxg, r], { strokeColor: '#0ea5e9', strokeWidth: 2 }));
+        }
+      }
+    }
+
+    function cmdPolygon(args) {
+      var pts = [];
+      for (var i = 0; i < args.length; i++) {
+        var p = getPoint(args[i]);
+        if (p) pts.push(p.jxg);
+      }
+      if (pts.length >= 3) {
+        track(board.create('polygon', pts, {
+          fillColor: '#818cf8', fillOpacity: 0.2, strokeColor: '#4F46E5', strokeWidth: 2
+        }));
+      }
+    }
+
+    function cmdTangent(args) {
+      var pt = getPoint(args[0]);
+      var func = getFunc(args[1]);
+      if (pt && func) {
+        // 在曲线上 x=pt.x 处创建 glider,再画切线
+        var glider = track(board.create('glider', [pt.x, func.fn(pt.x), func.curve], {
+          name: '', visible: false
+        }));
+        track(board.create('tangent', [glider, func.curve], {
+          strokeColor: '#f59e0b', strokeWidth: 2, dash: 0
+        }));
+      }
+    }
+
+    function cmdDerivative(args) {
+      var func = getFunc(args[0]);
+      if (func) {
+        var origFn = func.fn;
+        var dfn = function(x) {
+          var h = 0.0001;
+          return (origFn(x + h) - origFn(x - h)) / (2 * h);
+        };
+        track(board.create('functiongraph', [dfn, -50, 50], {
+          strokeColor: '#10b981', strokeWidth: 2, dash: 1
+        }));
+      }
+    }
+
+    function cmdIntegral(args) {
+      var func = getFunc(args[0]);
+      if (func && args.length >= 3) {
+        var a = evalExpr(args[1]);
+        var b = evalExpr(args[2]);
+        if (!isNaN(a) && !isNaN(b)) {
+          track(board.create('integral', [a, b, func.curve], {
+            fillColor: '#fbbf24', fillOpacity: 0.3,
+            curveLeft: { visible: false }, curveRight: { visible: false },
+            baseLabel: { fontSize: 14 }
+          }));
+        }
+      }
+    }
+
+    function cmdMidpoint(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]);
+      if (p1 && p2) {
+        track(board.create('midpoint', [p1.jxg, p2.jxg], { size: 2, fillColor: '#8b5cf6' }));
+      }
+    }
+
+    function cmdIntersect(args) {
+      // 两条曲线/线的交点
+      var el1 = resolveElement(args[0]);
+      var el2 = resolveElement(args[1]);
+      if (el1 && el2) {
+        track(board.create('intersection', [el1, el2, 0], { size: 3, fillColor: '#ef4444' }));
+        track(board.create('intersection', [el1, el2, 1], { size: 3, fillColor: '#ef4444' }));
+      }
+    }
+
+    function cmdPerpendicular(args) {
+      var pt = getPoint(args[0]);
+      if (!pt) return;
+      var el = resolveElement(args[1]);
+      if (el) {
+        track(board.create('perpendicular', [pt.jxg, el], {
+          strokeColor: '#94a3b8', strokeWidth: 1.5, dash: 2
+        }));
+      }
+    }
+
+    function cmdParallel(args) {
+      var pt = getPoint(args[0]);
+      if (!pt) return;
+      var el = resolveElement(args[1]);
+      if (el) {
+        track(board.create('parallel', [pt.jxg, el], { strokeColor: '#94a3b8', strokeWidth: 1.5 }));
+      }
+    }
+
+    function cmdAngle(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]), p3 = getPoint(args[2]);
+      if (p1 && p2 && p3) {
+        track(board.create('angle', [p1.jxg, p2.jxg, p3.jxg], {
+          radius: 1, fillColor: '#fbbf24', fillOpacity: 0.3
+        }));
+      }
+    }
+
+    function cmdBisector(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]), p3 = getPoint(args[2]);
+      if (p1 && p2 && p3) {
+        track(board.create('bisector', [p1.jxg, p2.jxg, p3.jxg], { strokeColor: '#94a3b8' }));
+      }
+    }
+
+    function cmdVector(args) {
+      var p1 = getPoint(args[0]), p2 = getPoint(args[1]);
+      if (p1 && p2) {
+        track(board.create('arrow', [p1.jxg, p2.jxg], {
+          strokeColor: '#7c3aed', strokeWidth: 2, lastArrow: { type: 2, size: 8 }
+        }));
+      }
+    }
+
+    function cmdDelete(args) {
+      var obj = symbols[args[0]];
+      if (obj && obj.jxg) {
+        board.removeObject(obj.jxg);
+        delete symbols[args[0]];
+      } else if (obj && obj.curve) {
+        board.removeObject(obj.curve);
+        delete symbols[args[0]];
+      }
+    }
+
+    function resolveElement(name) {
+      var s = symbols[name];
+      if (!s) return null;
+      if (s.type === 'point') return s.jxg;
+      if (s.type === 'func') return s.curve;
+      return null;
+    }
+
+    // ===== 重放历史 steps =====
+    window.replaySteps = function(steps) {
+      try {
+        // 清除所有用户创建的元素
+        for (var i = 0; i < userElementIds.length; i++) {
+          if (board.objects[userElementIds[i]]) {
+            board.removeObject(userElementIds[i]);
+          }
+        }
+        userElementIds = [];
+        symbols = {};
+        failedLines = [];
+
+        // 重放所有 ggbscript-excute steps
+        for (var i = 0; i < steps.length; i++) {
+          var step = steps[i];
+          if (step.type === 'ggbscript-excute') {
+            window.executeGgb(step.options.content);
+          }
+        }
+      } catch(e) {
+        if (window.ggbError) {
+          try { window.ggbError.postMessage('replaySteps error: ' + e.message); } catch(e2) {}
+        }
+      }
+    };
+
+    // ===== Ready 回调 =====
+    setTimeout(function() {
+      if (window.ggbReady) {
+        window.ggbReady.postMessage('ready');
+      }
+    }, 50);
+
+    // ===== 窗口大小变化 =====
+    window.addEventListener('resize', function() {
+      board.resizeContainer(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
