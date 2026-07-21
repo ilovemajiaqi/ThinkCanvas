@@ -1,0 +1,62 @@
+name: thinkcanvas
+description: "ThinkCanvas - 口袋里的可视化 AI 教师(移动端重构版)"
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.11.4
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+
+  # 状态管理
+  flutter_riverpod: ^2.4.0
+  riverpod_annotation: ^2.3.0
+
+  # 网络
+  dio: ^5.4.0
+
+  # 本地存储
+  sqflite: ^2.3.0
+  path: ^1.8.3
+  image: ^4.1.0
+
+  # 数据模型
+  freezed_annotation: ^2.4.0
+  json_annotation: ^4.9.0
+
+  # UI 组件
+  webview_flutter: ^4.7.0
+  flutter_markdown: ^0.7.0
+  flutter_math_fork: ^0.7.0
+  markdown: ^7.0.0  # flutter_markdown 的底层包,LatexBlockSyntax 需直接引用
+
+  # 多媒体(拍照)
+  camera: ^0.10.5
+  image_picker: ^1.0.7
+  path_provider: ^2.1.0
+
+  # 存储
+  flutter_secure_storage: ^9.0.0
+
+  # 工具
+  uuid: ^4.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+  # 代码生成
+  build_runner: ^2.4.0
+  freezed: ^2.4.0
+  json_serializable: ^6.8.0
+  riverpod_generator: ^2.3.0
+
+flutter:
+  uses-material-design: true
+
+  assets:
+    - assets/webview/
