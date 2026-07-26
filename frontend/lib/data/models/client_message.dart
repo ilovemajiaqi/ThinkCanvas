@@ -19,6 +19,7 @@ class MessageType {
   static const user = 'user';
   static const agent = 'agent';
   static const pageCreate = 'page-create';
+  static const task = 'task';
   static const plan = 'plan';
   static const note = 'note';
   static const mermaid = 'mermaid';

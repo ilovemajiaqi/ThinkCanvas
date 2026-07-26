@@ -1,10 +1,13 @@
 // 本地数据库(sqflite)- 单表 chat,复刻后端 models/chat.py
 // D33: 表结构 1:1 复刻后端
+// Sprint 0: 升到 v2,新增 profile/favorites/knowledge_items 学习数据表(Schema 见 data/db/app_schema.dart)
 import 'dart:convert';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
+
+import '../../data/db/app_schema.dart';
 
 const _uuid = Uuid();
 
@@ -26,22 +29,12 @@ class LocalDb {
     final path = p.join(dir.path, 'thinkcanvas.db');
     return openDatabase(
       path,
-      version: 1,
+      version: appDbVersion,
       onCreate: (db, v) async {
-        await db.execute('''
-          CREATE TABLE chat (
-            id TEXT PRIMARY KEY,
-            title TEXT NOT NULL DEFAULT 'New Chat',
-            created_at TEXT NOT NULL,
-            updated_at TEXT NOT NULL,
-            pages TEXT NOT NULL DEFAULT '[]',
-            messages TEXT NOT NULL DEFAULT '[]',
-            context TEXT NOT NULL DEFAULT '{"agent":[]}',
-            status TEXT NOT NULL DEFAULT 'pending'
-          )
-        ''');
-        await db.execute(
-            'CREATE INDEX idx_chat_updated ON chat(updated_at DESC)');
+        await createAllTables(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await migrateDb(db, oldVersion, newVersion);
       },
     );
   }

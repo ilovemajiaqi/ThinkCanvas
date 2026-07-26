@@ -1,8 +1,9 @@
 // 拍照服务(D10: image_picker + 本地压缩 base64)
 // D30: base64 内嵌 LLM 请求,无后端存储
+// 裁剪由纯 Flutter 页面(CropImagePage)完成,替换 image_cropper 避免 Android 原生闪退
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart';
 
 import '../../core/harness/image_processor.dart';
@@ -21,39 +22,31 @@ class CameraService {
 
   final ImagePicker _picker = ImagePicker();
 
-  /// 拍照 + 压缩 + base64
-  Future<ProcessedImage?> takeAndProcess() async {
+  /// 打开相机拍照,返回原始照片(不做压缩,便于裁剪)
+  Future<XFile?> pickPhotoRaw() async {
     try {
-      final xfile = await _picker.pickImage(
+      return await _picker.pickImage(
         source: ImageSource.camera,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
+        imageQuality: 95,
       );
-      if (xfile == null) return null;
-      return await _process(File(xfile.path));
     } catch (_) {
       return null;
     }
   }
 
-  /// 相册选择 + 压缩 + base64
-  Future<ProcessedImage?> pickAndProcess() async {
+  /// 从相册选择图片(原图,便于裁剪)
+  Future<XFile?> pickGalleryRaw() async {
     try {
-      final xfile = await _picker.pickImage(
+      return await _picker.pickImage(
         source: ImageSource.gallery,
-        maxWidth: 1920,
-        maxHeight: 1920,
-        imageQuality: 85,
       );
-      if (xfile == null) return null;
-      return await _process(File(xfile.path));
     } catch (_) {
       return null;
     }
   }
 
-  Future<ProcessedImage?> _process(File file) async {
+  /// 压缩 + base64(供裁剪后的文件使用)
+  Future<ProcessedImage?> processImageFile(File file) async {
     final dataUrl = await ImageProcessor.processImage(file);
     if (dataUrl == null) return null;
     final bytes = ImageProcessor.decodeDataUrl(dataUrl);

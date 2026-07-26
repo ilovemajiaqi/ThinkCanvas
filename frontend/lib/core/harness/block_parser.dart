@@ -191,8 +191,8 @@ class BlockParser {
       _noteResolver(page, pageId, trimmedContent);
     }
 
-    // 发射 task-complete
-    _emitEndAction(blockType, pageId, taskId, content);
+    // 发射 task-complete(用 trimmedContent,与 note-append/mermaid 内容一致,避免双源去重失效)
+    _emitEndAction(blockType, pageId, taskId, trimmedContent);
     blockMeta = null;
   }
 
@@ -232,7 +232,7 @@ class BlockParser {
     emit(action);
   }
 
-  /// 尝试解析 <plan>...</plan> 块
+  /// 尝试解析 `<plan>...</plan>` 块
   /// 返回 true 如果解析到了(应继续循环),false 如果没解析到
   bool _tryParsePlan() {
     // 检测 <plan> 开始(idle 状态)
@@ -440,5 +440,5 @@ class BlockParser {
 String _uuid() {
   final now = DateTime.now().millisecondsSinceEpoch;
   final rand = (now * 1000 + (DateTime.now().microsecond % 1000)).toRadixString(16);
-  return '${rand}-${now.toRadixString(16)}';
+  return '$rand-${now.toRadixString(16)}';
 }

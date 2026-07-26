@@ -9,12 +9,22 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/harness/agent_runner.dart';
+import '../../core/harness/context_window.dart';
 import '../../core/harness/local_db.dart';
 import '../../core/harness/llm_client.dart';
+import '../../core/harness/prompts.dart';
 import '../models/client_message.dart';
 import '../models/page.dart' as models;
+import '../repositories/favorite_repository.dart';
+import '../repositories/profile_repository.dart';
 import '../services/camera_service.dart';
+import '../services/knowledge_extractor.dart';
+import '../services/message_favorite.dart';
+import '../services/profile_summarizer.dart';
 import 'chat_list_provider.dart';
+import 'favorites_provider.dart';
+import 'learning_stats_provider.dart';
+import 'profile_provider.dart';
 import 'settings_provider.dart';
 
 const _uuid = Uuid();
@@ -61,6 +71,9 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
   final String chatId;
   AgentRunner? _runner;
 
+  /// 用户是否中止本轮(Sprint 4.1:中止会话不计入完成会话数)
+  bool _userAborted = false;
+
   ChatDetailNotifier(this._ref, this.chatId) : super(const AsyncValue.loading()) {
     load();
   }
@@ -73,6 +86,11 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
       if (chat == null) {
         state = AsyncValue.error('Chat not found', StackTrace.current);
         return;
+      }
+      // 恢复卡死会话:上次生成被中断(杀进程/崩溃)遗留的 running 状态 → 置为 aborted
+      if (chat['status'] == 'running') {
+        await localDb.updateStatus(chatId, 'aborted');
+        chat['status'] = 'aborted';
       }
       final pagesRaw = (chat['pages'] as List? ?? []).cast<Map<String, dynamic>>();
       final pages = pagesRaw.map((p) => models.Page.fromJson(p)).toList();
@@ -145,7 +163,9 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
       llmClient: llmClient,
       pages: pagesRaw,
       emit: _applyAction,
+      profileSummary: await _buildProfileSummary(),
     );
+    _userAborted = false;
 
     // 更新状态为 running
     await localDb.updateStatus(chatId, 'running');
@@ -154,6 +174,22 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
     // 运行 Agent(异步,流式更新通过 _applyAction)
     final contextMsgs = List<Map<String, dynamic>>.from(current.contextMessages);
     final isFirstMessage = current.contextMessages.isEmpty;
+
+    // D36: 会话内上下文压缩(超窗才触发;压缩失败自动降级为滑窗截断,不影响主流程)
+    try {
+      final compressor = ContextCompressor(
+        llm: (messages) => llmClient.completeChat(messages),
+      );
+      final compressed = await compressor.compressIfNeeded(contextMsgs);
+      if (compressed != contextMsgs) {
+        contextMsgs
+          ..clear()
+          ..addAll(compressed);
+      }
+    } catch (e) {
+      debugPrint('[ContextWindow] 压缩失败,使用原上下文: $e');
+    }
+
     try {
       await _runner!.run(prompt, imageDataUrls, contextMsgs);
     } catch (e) {
@@ -162,6 +198,9 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
         'options': {'message': e.toString()},
       });
     }
+
+    // Sprint 4.1:正常结束 → completed;用户中止 → aborted(不计入完成会话数)
+    final finalStatus = _userAborted ? 'aborted' : 'completed';
 
     // 持久化到本地 DB(用 finalState.pages 而非 pagesRaw,确保存的是 UI 最终状态)
     final finalState = state.valueOrNull;
@@ -175,16 +214,110 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
         'pages': finalState.pages.map((p) => p.toJson()).toList(),
         'messages': finalState.messages.map((m) => _messageToJson(m)).toList(),
         'context': {'agent': contextMsgs},
-        'status': 'pending',
+        'status': finalStatus,
       });
     }
-    await localDb.updateStatus(chatId, 'pending');
-    _ref.read(chatListProvider.notifier).updateStatus(chatId, 'pending');
+    await localDb.updateStatus(chatId, finalStatus);
+    _ref.read(chatListProvider.notifier).updateStatus(chatId, finalStatus);
+
+    // D37 根因修复:把最新 context 同步回 state。
+    // 之前只在 DB 持久化,state.contextMessages 永远停在 load() 时的旧值,
+    // 导致下一轮 sendUserInput 用空/旧历史,AI 丢失所有上文(连自己出的题都记不得)。
+    final synced = state.valueOrNull;
+    if (synced != null) {
+      state = AsyncValue.data(
+        synced.copyWith(contextMessages: contextMsgs),
+      );
+    }
+
+    // 会话结束后触发档案后处理(Sprint 1.2:流式结束/中止后 fire-and-forget,失败静默降级)
+    unawaited(_runPostProcess(llmClient, contextMsgs));
 
     // 首次对话后异步生成标题
     if (isFirstMessage) {
       _generateTitle(llmClient, prompt);
     }
+  }
+
+  /// 后处理:从会话上下文提取知识点并合并入学生档案
+  /// 仅在存在 assistant 教学输出时触发;失败/超时静默降级,不阻塞用户
+  Future<void> _runPostProcess(
+    LlmClient llmClient,
+    List<Map<String, dynamic>> contextMsgs,
+  ) async {
+    if (!contextMsgs.any((m) => m['role'] == 'assistant')) return;
+    try {
+      final extractor = KnowledgeExtractor(
+        llm: (messages) => llmClient.completeChat(
+          [
+            {'role': 'system', 'content': knowledgeExtractionSystemPrompt},
+            ...messages,
+          ],
+          maxTokens: 300,
+        ),
+      );
+      final items = await extractor.extractAndMerge(contextMsgs);
+      debugPrint('[PostProcess] 提取并合并知识点 ${items.length} 条');
+      if (items.isNotEmpty) {
+        // 合并完成后刷新档案/统计,保证档案页/学习页显示最新(Sprint 4 修复)
+        _invalidateLearningViews();
+      }
+    } catch (e) {
+      debugPrint('[PostProcess] 静默降级: $e');
+    }
+  }
+
+  void _invalidateLearningViews() {
+    try {
+      _ref.invalidate(profileTopicsProvider(null));
+      _ref.invalidate(profileConsolidatingProvider);
+      _ref.invalidate(statsProvider);
+      _ref.invalidate(dashboardStatsProvider);
+    } catch (_) {
+      // provider 已销毁则忽略
+    }
+  }
+
+  /// 构建本次请求注入的学生档案摘要(Sprint 2.2/2.3/2.4)
+  /// 每轮新提问前读取截至上一轮的最新档案;读取失败/空档案 → 空串(走标准系统提示)
+  Future<String> _buildProfileSummary() async {
+    try {
+      final topics = await ProfileRepository().listTopics();
+      return ProfileSummarizer.buildSummary(topics);
+    } catch (e) {
+      debugPrint('[ProfileSummary] 读取失败,降级为标准提示: $e');
+      return '';
+    }
+  }
+
+  /// 收藏/取消收藏某条消息(Sprint 3.1/3.2)
+  /// 返回 true=已加入错题本,false=已移除
+  Future<bool> toggleFavorite(ClientMessage message) async {
+    final repo = FavoriteRepository();
+    final existing = await repo.getByMessage(chatId, message.id);
+    if (existing != null) {
+      await repo.removeFavorite(existing.id);
+      _invalidateFavoriteViews();
+      return false;
+    }
+    final snapshot = favoriteSnapshotOf(message);
+    final topics = await ProfileRepository().listTopics();
+    final topic = inferTopicFromContent(snapshot.content, topics);
+    final added = await repo.addFavorite(
+      sessionId: chatId,
+      messageId: message.id,
+      messageType: snapshot.messageType,
+      contentSnapshot: snapshot.content,
+      topic: topic,
+    );
+    _invalidateFavoriteViews();
+    return added != null;
+  }
+
+  void _invalidateFavoriteViews() {
+    _ref.invalidate(favoriteCollectedIdsProvider(chatId));
+    _ref.invalidate(favoritesProvider);
+    _ref.invalidate(favoritesCountProvider);
   }
 
   Future<void> _generateTitle(LlmClient llmClient, String prompt) async {
@@ -201,6 +334,7 @@ class ChatDetailNotifier extends StateNotifier<AsyncValue<ChatDetailState>> {
 
   /// 中止 Agent
   void abort() {
+    _userAborted = true;
     _runner?.abort();
   }
 
