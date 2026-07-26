@@ -6,8 +6,8 @@
   <link rel="stylesheet" href="jsxgraph.css">
   <script src="jsxgraphcore.js"></script>
   <style>
-    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; }
-    #jxgbox { width: 100%; height: 100%; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #fff; touch-action: none; }
+    #jxgbox { width: 100%; height: 100%; touch-action: none; }
   </style>
 </head>
 <body>
@@ -18,8 +18,9 @@
       boundingbox: [-10, 10, 10, -10],
       axis: true,
       showCopyright: false,
-      showNavigation: true,
+      showNavigation: false,
       zoom: { wheel: true, factorX: 1.25, factorY: 1.25 },
+      // 桌面鼠标拖拽平移由 JSXGraph 处理;触摸平移/缩放由自定义手势接管(document 捕获层)
       pan: { enabled: true },
       grid: { visible: false }
     });
@@ -35,6 +36,13 @@
     // ===== GGBScript 表达式 -> JS 表达式 =====
     function ggbExprToJs(expr) {
       var jsExpr = expr.replace(/\^/g, '**');
+      // 修复一元负号 + 幂:JS 不允许 -x**2(语法错误),须转为 -1*x**2(语义不变)
+      // 仅处理"行首或运算符后的负号紧跟幂"的情况,避免误伤二元减号
+      jsExpr = jsExpr.replace(/(^|[^\w)\]\.])(-)([a-zA-Z0-9_][a-zA-Z0-9_\.]*)(\s*\*\*)/g, '$1-1*$3$4');
+      // 隐式乘法:2x→2*x、2(x+1)→2*(x+1)、(x+1)(x-2)→(x+1)*(x-2)。
+      // 仅在数字/右括号后插入 *,避免把 sin( / f( 这类函数调用拆开
+      jsExpr = jsExpr.replace(/([0-9\)])([a-zA-Z_])/g, '$1*$2');
+      jsExpr = jsExpr.replace(/([0-9\)])(\()/g, '$1*$2');
       // 数学常量
       jsExpr = jsExpr.replace(/\bpi\b/gi, 'Math.PI');
       if (!('e' in symbols)) {
@@ -506,6 +514,95 @@
         window.ggbReady.postMessage('ready');
       }
     }, 50);
+
+    // ===== 触摸手势:1 指平移 / 2 指缩放 =====
+    // 在 document 捕获阶段接管,避免与 JSXGraph 自带触摸处理冲突
+    (function() {
+      var el = document.getElementById('jxgbox');
+      var lastDist = 0, lastX = 0, lastY = 0;
+      var mode = null;
+
+      function boardRect() {
+        return el.getBoundingClientRect();
+      }
+
+      // 按像素增量平移坐标系(px 向右为正,py 向下为正)
+      function applyPan(dxPx, dyPx) {
+        var b = board.getBoundingBox(); // [x1,y1,x2,y2]
+        var r = boardRect();
+        var sx = (b[2] - b[0]) / r.width;
+        var sy = (b[1] - b[3]) / r.height;
+        board.setBoundingBox(
+          [b[0] - dxPx * sx, b[1] + dyPx * sy, b[2] - dxPx * sx, b[3] + dyPx * sy],
+          false);
+        board.fullUpdate();
+      }
+
+      // 以画布内 (mx,my)(px) 为锚点缩放,保持锚点下的世界点不动
+      function applyZoom(mx, my, factor) {
+        var b = board.getBoundingBox();
+        var r = boardRect();
+        var sx = (b[2] - b[0]) / r.width;
+        var sy = (b[1] - b[3]) / r.height;
+        var wx = b[0] + mx * sx;
+        var wy = b[1] - my * sy;
+        var rx = (b[2] - b[0]) / factor;
+        var ry = (b[1] - b[3]) / factor;
+        var left = wx - (mx / r.width) * rx;
+        var right = left + rx;
+        var top = wy + (my / r.height) * ry;
+        var bottom = top - ry;
+        board.setBoundingBox([left, top, right, bottom], false);
+        board.fullUpdate();
+      }
+
+      function trackTouches(e) {
+        lastX = 0; lastY = 0;
+        if (e.touches.length >= 1) {
+          lastX = e.touches[0].clientX;
+          lastY = e.touches[0].clientY;
+        }
+        if (e.touches.length === 2) {
+          lastDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY);
+        }
+      }
+
+      document.addEventListener('touchstart', function(e) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        mode = e.touches.length === 2 ? 'zoom' : 'pan';
+        trackTouches(e);
+      }, {capture: true, passive: false});
+
+      document.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (mode === 'pan' && e.touches.length === 1) {
+          applyPan(e.touches[0].clientX - lastX, e.touches[0].clientY - lastY);
+          lastX = e.touches[0].clientX;
+          lastY = e.touches[0].clientY;
+        } else if (mode === 'zoom' && e.touches.length === 2) {
+          var d = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY);
+          if (lastDist > 0 && d > 0) {
+            var r = boardRect();
+            var mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left;
+            var my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+            applyZoom(mx, my, d / lastDist);
+          }
+          trackTouches(e);
+        }
+      }, {capture: true, passive: false});
+
+      document.addEventListener('touchend', function(e) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (e.touches.length === 0) { mode = null; lastDist = 0; }
+      }, {capture: true, passive: false});
+    })();
 
     // ===== 窗口大小变化 =====
     window.addEventListener('resize', function() {

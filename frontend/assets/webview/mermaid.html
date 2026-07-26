@@ -4,14 +4,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <script src="mermaid.min.js"></script>
   <style>
-    body { margin: 0; padding: 16px; overflow: auto; background: #fafafa; }
-    #mermaid { width: 100%; text-align: center; }
-    #mermaid svg { max-width: 100%; height: auto; transform-origin: center center; transition: transform 0.2s; }
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #fafafa; touch-action: none; }
+    #viewport { position: absolute; top: 0; left: 0; width: 100%; height: 100%; overflow: hidden; touch-action: none; }
+    #mermaid { position: absolute; top: 0; left: 0; width: 100%; }
+    #mermaid svg { max-width: 100%; height: auto; transform-origin: 0 0; transition: none; }
     #error { color: #d32f2f; font-family: sans-serif; padding: 16px; }
   </style>
 </head>
 <body>
-  <div id="mermaid"></div>
+  <div id="viewport"><div id="mermaid"></div></div>
   <script>
     mermaid.initialize({
       startOnLoad: false,
@@ -32,6 +33,39 @@
       return source;
     }
 
+    var _scale = 1, _tx = 0, _ty = 0;
+
+    function applyTransform() {
+      var svg = document.querySelector('#mermaid svg');
+      if (svg) {
+        svg.style.transform = 'translate(' + _tx + 'px,' + _ty + 'px) scale(' + _scale + ')';
+      }
+    }
+
+    // 渲染后把图居中(scale=1 时水平填满,垂直居中)
+    function centerDiagram() {
+      var svg = document.querySelector('#mermaid svg');
+      var vp = document.getElementById('viewport');
+      if (!svg || !vp) return;
+      var r = svg.getBoundingClientRect();
+      var vw = vp.clientWidth, vh = vp.clientHeight;
+      _tx = Math.max(0, (vw - r.width) / 2);
+      _ty = Math.max(0, (vh - r.height) / 2);
+      applyTransform();
+    }
+
+    // 以视口内 (cx,cy) 为锚点缩放,保持锚点下的世界点不动
+    function zoomAt(cx, cy, factor) {
+      var newScale = Math.max(0.3, Math.min(3, _scale * factor));
+      if (newScale === _scale) return;
+      var wx = (cx - _tx) / _scale;
+      var wy = (cy - _ty) / _scale;
+      _tx = cx - wx * newScale;
+      _ty = cy - wy * newScale;
+      _scale = newScale;
+      applyTransform();
+    }
+
     window.renderMermaid = function(source) {
       var container = document.getElementById('mermaid');
       container.innerHTML = '';
@@ -44,24 +78,72 @@
             svgEl.style.width = '100%';
             svgEl.style.height = 'auto';
           }
+          _scale = 1; _tx = 0; _ty = 0;
+          centerDiagram();
         })
         .catch(function(e) {
           container.innerHTML = '<div id="error">渲染失败: ' + (e.message || e) + '</div>';
         });
     };
 
-    var _zoom = 1;
+    // 缩放按钮(中心缩放)
     window.zoomMermaid = function(factor) {
-      var svg = document.querySelector('#mermaid svg');
-      if (!svg) return;
-      _zoom = Math.max(0.3, Math.min(3, _zoom * factor));
-      svg.style.transform = 'scale(' + _zoom + ')';
+      var vp = document.getElementById('viewport');
+      if (!vp) return;
+      zoomAt(vp.clientWidth / 2, vp.clientHeight / 2, factor);
     };
     window.resetMermaidZoom = function() {
-      _zoom = 1;
-      var svg = document.querySelector('#mermaid svg');
-      if (svg) svg.style.transform = 'scale(1)';
+      _scale = 1; _tx = 0; _ty = 0;
+      centerDiagram();
     };
+
+    // ===== 触摸手势:1 指平移 / 2 指缩放 =====
+    (function() {
+      var vp = document.getElementById('viewport');
+      var lastDist = 0, lastX = 0, lastY = 0;
+      var mode = null;
+
+      vp.addEventListener('touchstart', function(e) {
+        if (e.touches.length === 1) {
+          mode = 'pan';
+          lastX = e.touches[0].clientX;
+          lastY = e.touches[0].clientY;
+        } else if (e.touches.length === 2) {
+          mode = 'zoom';
+          lastDist = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY);
+        }
+      }, {passive: false});
+
+      vp.addEventListener('touchmove', function(e) {
+        e.preventDefault();
+        if (mode === 'pan' && e.touches.length === 1) {
+          var dx = e.touches[0].clientX - lastX;
+          var dy = e.touches[0].clientY - lastY;
+          lastX = e.touches[0].clientX;
+          lastY = e.touches[0].clientY;
+          _tx += dx;
+          _ty += dy;
+          applyTransform();
+        } else if (mode === 'zoom' && e.touches.length === 2) {
+          var d = Math.hypot(
+            e.touches[0].clientX - e.touches[1].clientX,
+            e.touches[0].clientY - e.touches[1].clientY);
+          if (lastDist > 0 && d > 0) {
+            var rect = vp.getBoundingClientRect();
+            var mx = (e.touches[0].clientX + e.touches[1].clientX) / 2 - rect.left;
+            var my = (e.touches[0].clientY + e.touches[1].clientY) / 2 - rect.top;
+            zoomAt(mx, my, d / lastDist);
+          }
+          lastDist = d;
+        }
+      }, {passive: false});
+
+      vp.addEventListener('touchend', function(e) {
+        if (e.touches.length === 0) { mode = null; lastDist = 0; }
+      }, {passive: false});
+    })();
   </script>
 </body>
 </html>

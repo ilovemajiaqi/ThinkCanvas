@@ -1,7 +1,7 @@
 name: thinkcanvas
 description: "ThinkCanvas - 口袋里的可视化 AI 教师(移动端重构版)"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+2
 
 environment:
   sdk: ^3.11.4
@@ -55,8 +55,25 @@ dev_dependencies:
   json_serializable: ^6.8.0
   riverpod_generator: ^2.3.0
 
+  # 测试(桌面/内存 SQLite)
+  sqflite_common_ffi: ^2.3.0
+
+  # 图标生成
+  flutter_launcher_icons: ^0.14.4
+
 flutter:
   uses-material-design: true
 
   assets:
     - assets/webview/
+    - assets/fox.png
+
+flutter_launcher_icons:
+  android: true
+  ios: true
+  image_path: "assets/icon_source.png"
+  min_sdk_android: 21
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: "assets/icon_foreground.png"
+  adaptive_icon_round: "assets/icon_foreground.png"
+  remove_alpha_ios: true
