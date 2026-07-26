@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/theme.dart';
 import 'data/state/settings_provider.dart';
-import 'ui/screens/chat_list_screen.dart';
+import 'ui/screens/home_shell.dart';
 
 void main() {
   ErrorWidget.builder = (details) {
@@ -39,7 +39,7 @@ class ThinkCanvasApp extends ConsumerWidget {
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: themeMode,
-      home: const ChatListScreen(),
+      home: const HomeShell(),
     );
   }
 }

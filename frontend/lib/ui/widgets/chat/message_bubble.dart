@@ -5,22 +5,32 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/think_canvas_tokens.dart';
 import '../../../data/models/client_message.dart';
 import '../../../utils/markdown_latex.dart';
+import '../design/mascot_avatar.dart';
 
 class MessageBubble extends StatelessWidget {
   final ClientMessage message;
   final void Function(String? pageId)? onNavigateToBoard;
 
+  /// 是否已收藏(星标实心态,Sprint 3.1)
+  final bool collected;
+
+  /// 点击星标回调;为 null 时不渲染星标
+  final VoidCallback? onToggleFavorite;
+
   const MessageBubble({
     super.key,
     required this.message,
     this.onNavigateToBoard,
+    this.collected = false,
+    this.onToggleFavorite,
   });
 
   @override
   Widget build(BuildContext context) {
-    return switch (message) {
+    final base = switch (message) {
       UserMessage m => _buildUser(context, m),
       AgentMessage m => _buildAgent(context, m),
       DelayedMessage m => TaskMessageBubble(
@@ -31,6 +41,33 @@ class MessageBubble extends StatelessWidget {
       ErrorMessage m => _buildError(context, m),
       _ => const SizedBox.shrink(),
     };
+    // 星标仅限用户提问(错题本收藏"题目",Sprint 修复)
+    final canStar = onToggleFavorite != null && message is UserMessage;
+    return canStar ? _wrapWithStar(base, isUser: true) : base;
+  }
+
+  /// 消息旁常驻星标:用户消息在左、其余在右(右上角位)
+  Widget _wrapWithStar(Widget bubble, {required bool isUser}) {
+    if (onToggleFavorite == null) return bubble;
+    final star = _StarButton(
+      collected: collected,
+      onTap: onToggleFavorite!,
+    );
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (isUser) ...[
+          const Spacer(),
+          star,
+          const SizedBox(width: 4),
+        ],
+        Flexible(child: bubble),
+        if (!isUser) ...[
+          const SizedBox(width: 4),
+          star,
+        ],
+      ],
+    );
   }
 
   Widget _buildUser(BuildContext context, UserMessage m) {
@@ -43,11 +80,12 @@ class MessageBubble extends StatelessWidget {
           maxWidth: MediaQuery.of(context).size.width * 0.8,
         ),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primaryContainer,
+          color: TcTokens.primary,
           borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomLeft: Radius.circular(16),
+            topLeft: Radius.circular(TcTokens.radiusLg),
+            topRight: Radius.circular(TcTokens.radiusSm),
+            bottomLeft: Radius.circular(TcTokens.radiusLg),
+            bottomRight: Radius.circular(TcTokens.radiusLg),
           ),
         ),
         child: Column(
@@ -80,10 +118,10 @@ class MessageBubble extends StatelessWidget {
                         width: 80,
                         height: 80,
                         fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => Container(
+                        errorBuilder: (_, _, _) => Container(
                           width: 80,
                           height: 80,
-                          color: Colors.grey[300],
+                          color: Colors.white.withValues(alpha: 0.2),
                           child: const Icon(Icons.broken_image, size: 24),
                         ),
                       ),
@@ -91,7 +129,13 @@ class MessageBubble extends StatelessWidget {
                   }).toList(),
                 ),
               ),
-            Text(m.text, style: Theme.of(context).textTheme.bodyMedium),
+            Text(
+              m.text,
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(color: Colors.white),
+            ),
           ],
         ),
       ),
@@ -99,28 +143,37 @@ class MessageBubble extends StatelessWidget {
   }
 
   Widget _buildAgent(BuildContext context, AgentMessage m) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Align(
       alignment: Alignment.centerLeft,
-      child: Container(
-        margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
-        padding: const EdgeInsets.all(12),
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * 0.85,
-        ),
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          borderRadius: const BorderRadius.only(
-            topLeft: Radius.circular(16),
-            topRight: Radius.circular(16),
-            bottomRight: Radius.circular(16),
-          ),
-        ),
-        child: m.text.isEmpty
-            ? _typingIndicator(context)
-            : SafeMarkdownBody(
-                data: m.text,
-                selectable: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const _FoxAvatar(),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Container(
+              margin: const EdgeInsets.symmetric(vertical: 4, horizontal: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: isDark ? TcTokens.darkSurface : TcTokens.surface,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(TcTokens.radiusSm),
+                  topRight: Radius.circular(TcTokens.radiusLg),
+                  bottomLeft: Radius.circular(TcTokens.radiusLg),
+                  bottomRight: Radius.circular(TcTokens.radiusLg),
+                ),
+                border: Border.all(
+                  color: isDark ? TcTokens.darkOutline : TcTokens.outline,
+                ),
               ),
+              child: m.text.isEmpty
+                  ? _typingIndicator(context)
+                  : SafeMarkdownBody(data: m.text, selectable: true),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -134,6 +187,9 @@ class MessageBubble extends StatelessWidget {
         child: Container(
           margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 12),
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          constraints: BoxConstraints(
+            maxWidth: MediaQuery.of(context).size.width * 0.85,
+          ),
           decoration: BoxDecoration(
             color: Theme.of(context).colorScheme.tertiaryContainer,
             borderRadius: BorderRadius.circular(20),
@@ -150,9 +206,13 @@ class MessageBubble extends StatelessWidget {
               Icon(_pageTypeIcon(m.page.type),
                   size: 16, color: Theme.of(context).colorScheme.tertiary),
               const SizedBox(width: 6),
-              Text(
-                '新建${_pageTypeLabel(m.page.type)}:${m.page.title}',
-                style: Theme.of(context).textTheme.labelMedium,
+              Flexible(
+                child: Text(
+                  '新建${_pageTypeLabel(m.page.type)}:${m.page.title}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
               ),
               if (canNavigate) ...[
                 const SizedBox(width: 4),
@@ -215,8 +275,7 @@ class MessageBubble extends StatelessWidget {
 }
 
 // ===== Task 消息(展开/折叠 + 点击跳转) =====
-class TaskMessageBubble extends StatefulWidget {
-  final DelayedMessage message;
+class TaskMessageBubble extends StatefulWidget {  final DelayedMessage message;
   final void Function(String? pageId)? onNavigateToBoard;
 
   const TaskMessageBubble({
@@ -412,5 +471,42 @@ class _DotState extends State<_Dot> with SingleTickerProviderStateMixin {
         ),
       ),
     );
+  }
+}
+
+// ===== 消息星标(Sprint 3.1:常驻,实心=已收藏;仅限用户提问) =====
+class _StarButton extends StatelessWidget {
+  final bool collected;
+  final VoidCallback onTap;
+
+  const _StarButton({required this.collected, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(TcTokens.radiusFull),
+      child: Padding(
+        padding: const EdgeInsets.all(4),
+        child: Icon(
+          collected ? Icons.star : Icons.star_border,
+          size: 20,
+          color: collected
+              ? TcTokens.primary
+              : (isDark ? TcTokens.darkOutline : const Color(0xFFA8A29E)),
+        ),
+      ),
+    );
+  }
+}
+
+// ===== AI 乐乐头像(狐狸吉祥物,对齐原型 .msg-avatar) =====
+class _FoxAvatar extends StatelessWidget {
+  const _FoxAvatar();
+
+  @override
+  Widget build(BuildContext context) {
+    return const MascotAvatar(size: 40);
   }
 }

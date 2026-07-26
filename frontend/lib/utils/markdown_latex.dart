@@ -97,8 +97,8 @@ class LatexBlockSyntax extends md.BlockSyntax {
       // 单行块:$$ xxx $$ 或 \[ xxx \]
       final tex = afterStart.trim();
       final content = tex.substring(0, tex.length - endDelim.length);
-    parser.advance();
-    return md.Element('section', [md.Text(content.trim())]);
+      parser.advance();
+      return _blockElement(content.trim());
     }
     // 多行块:累积直到结束定界符
     if (afterStart.trim().isNotEmpty) {
@@ -125,7 +125,15 @@ class LatexBlockSyntax extends md.BlockSyntax {
       return null;
     }
     final tex = lines.join('\n').trim();
-    return md.Element('section', [md.Text(tex)]);
+    return _blockElement(tex);
+  }
+
+  /// 块级公式作为"段落内自定义 inline"返回(p > latex-block),
+  /// 复用已验证可用的行内渲染路径,避免 flutter_markdown 'section' 块触发 `_inlines` 断言
+  static md.Element _blockElement(String tex) {
+    return md.Element('p', [
+      md.Element('latex-block', [md.Text(tex)]),
+    ]);
   }
 }
 
@@ -157,15 +165,9 @@ class LatexBuilder extends MarkdownElementBuilder {
       fallback: _fallbackWidget(tex),
     );
 
-    if (isBlock) {
-      return Container(
-        width: double.infinity,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.symmetric(vertical: 8),
-        child: mathWidget,
-      );
-    }
-    return mathWidget;
+    // 行内公式:约束最大宽度,超宽自动缩小,防止横向溢出(RenderFlex overflow)
+    return _overflowSafe(context, mathWidget,
+        maxFraction: 0.6, alignment: Alignment.centerLeft);
   }
 
   Widget _fallbackWidget(String tex) {
@@ -185,6 +187,75 @@ class LatexBuilder extends MarkdownElementBuilder {
       ),
     );
   }
+}
+
+/// 块级公式渲染器('latex-block'):作为段落内 inline 元素渲染 display 模式居中公式
+/// isBlockElement=false,避免 flutter_markdown 自定义块('section')触发 `_inlines` 断言
+class LatexBlockBuilder extends MarkdownElementBuilder {
+  @override
+  bool isBlockElement() => false;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final tex = element.textContent.trim();
+    if (tex.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Align(
+        alignment: Alignment.center,
+        child: _overflowSafe(
+          context,
+          _SafeMathTex(
+            tex: tex,
+            fontSize: 20,
+            color: Colors.black87,
+            mathStyle: MathStyle.display,
+            fallback: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.orange.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                tex,
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 14,
+                  color: Colors.orange,
+                ),
+              ),
+            ),
+          ),
+          maxFraction: 0.85,
+          alignment: Alignment.center,
+        ),
+      ),
+    );
+  }
+}
+
+/// 公式防溢出:限制最大宽度,超宽用 FittedBox 等比缩小(否则长公式横向溢出)
+Widget _overflowSafe(
+  BuildContext context,
+  Widget child, {
+  required double maxFraction,
+  required Alignment alignment,
+}) {
+  final maxW =
+      (MediaQuery.maybeOf(context)?.size.width ?? 300) * maxFraction;
+  return ConstrainedBox(
+    constraints: BoxConstraints(maxWidth: maxW),
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: alignment,
+      child: child,
+    ),
+  );
 }
 
 /// 安全的 Math.tex 包装器
@@ -245,7 +316,7 @@ MarkdownBody buildMarkdownBody({
     ),
     builders: {
       'latex': LatexBuilder(isBlock: false),
-      'section': LatexBuilder(isBlock: true),
+      'latex-block': LatexBlockBuilder(),
     },
     styleSheet: MarkdownStyleSheet(
       p: const TextStyle(fontSize: 15, height: 1.5),

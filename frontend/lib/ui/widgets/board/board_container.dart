@@ -113,7 +113,9 @@ class _BoardContainerState extends State<BoardContainer>
       padding: const EdgeInsets.all(12),
       color: Theme.of(context).colorScheme.surface,
       child: SingleChildScrollView(
-        child: SafeMarkdownBody(data: notes, selectable: true),
+        child: SelectionArea(
+          child: SafeMarkdownBody(data: notes, selectable: false),
+        ),
       ),
     );
   }

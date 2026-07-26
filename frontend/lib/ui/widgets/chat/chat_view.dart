@@ -8,10 +8,18 @@ class ChatView extends StatefulWidget {
   final List<ClientMessage> messages;
   final void Function(String? pageId)? onNavigateToBoard;
 
+  /// 已收藏消息 id 集合(Sprint 3.1)
+  final Set<String> collectedIds;
+
+  /// 点击星标回调
+  final void Function(ClientMessage message)? onToggleFavorite;
+
   const ChatView({
     super.key,
     required this.messages,
     this.onNavigateToBoard,
+    this.collectedIds = const {},
+    this.onToggleFavorite,
   });
 
   @override
@@ -95,9 +103,14 @@ class _ChatViewState extends State<ChatView> {
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: widget.messages.length,
       itemBuilder: (context, i) {
+        final msg = widget.messages[i];
         return MessageBubble(
-          message: widget.messages[i],
+          message: msg,
           onNavigateToBoard: widget.onNavigateToBoard,
+          collected: widget.collectedIds.contains(msg.id),
+          onToggleFavorite: widget.onToggleFavorite == null
+              ? null
+              : () => widget.onToggleFavorite!(msg),
         );
       },
     );
