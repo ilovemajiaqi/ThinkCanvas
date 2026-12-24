@@ -1,3 +1,5 @@
+[English](README.en.md) | 简体中文
+
 <div align="center">
 
 <img src="assets/screenshots/icon-fox.webp" width="96" alt="ThinkCanvas" />
